@@ -102,13 +102,15 @@ return '<svg class="schema" viewBox="0 0 420 150" aria-label="Схема зад�
 const paper=$('paper'),ctx=paper.getContext('2d'),randomId=()=>crypto.randomUUID(),me=randomId()
 let room,peer='',seen=0,task=null,rev='',slide=null,ink=[],other=[],drag=null,level=0,eraser=false,dirty=false,seq=0,last=0,prev='',guestHint=0
 const sessions=new Map()
+let removed=new Set()
 function status(s,ok=false){$('status').textContent=s;$('status').className=ok?'ok':''}
 function row(t){return pool[t.k]?.[t.j]}
 function title(t){return t.custom?'Своё задание':'№ '+row(t)[0]+(t.j%2?'Б':'А')+' · '+row(t)[1]}
 function choose(t,id=randomId()){
- if(task)sessions.set(JSON.stringify(task),{ink,other,level,guestHint})
+ if(task)sessions.set(JSON.stringify(task),{ink,other,level,guestHint,removed})
  task=t;rev=id;drag=null;slide=null
  let memo=sessions.get(JSON.stringify(t))||{}
+ removed=memo.removed||new Set()
  ink=memo.ink||[];other=memo.other||[];resetHints()
  $('current').textContent=(host?'На доске · ':'')+(t.k?'Информатика':'Математика')
  let q=$('question'),r=row(t);detach(q);q.innerHTML='<b></b><p></p><div class="formula"></div>'
@@ -216,32 +218,59 @@ function point(e){
  let c=e.currentTarget
  if(!drag||drag.id!==e.pointerId||drag.c!==c)return
  let b=c.getBoundingClientRect(),x=Math.round((e.clientX-b.left)*c.width/b.width),y=Math.round((e.clientY-b.top)*c.height/b.height)
- if(eraser)ink=ink.filter(a=>{
+ if(eraser){
+ const keep=a=>{
  if(a[0]!==drag.key)return true
  for(let i=1;i<a.length;i+=2){
  let u=a[i],v=a[i+1],dx=(a[i+2]??u)-u,dy=(a[i+3]??v)-v
  let t=Math.max(0,Math.min(1,((x-u)*dx+(y-v)*dy)/(dx*dx+dy*dy||1)))
  if(Math.hypot(u+dx*t-x,v+dy*t-y)<24)return false
- }return true})
+ }return true}
+ if(!host||!$('onlyBlue').checked)ink=ink.filter(keep)
+ if(host)removeStudent(keep)
+ }
  else {let a=drag.path;if(a.length>1&&Math.hypot(x-a.at(-2),y-a.at(-1))<3)return;a.push(x,y)}
  paint();dirty=true
 }
 function bindPen(c,key){
- c.onpointerdown=e=>{if(hand||!task||drag||e.button!==0)return;c.setPointerCapture(e.pointerId);drag={id:e.pointerId,c,key,path:[key]};if(!eraser)ink.push(drag.path);point(e)}
+ c.onpointerdown=e=>{if(hand||!task||drag||e.button!==0)return;c.setPointerCapture(e.pointerId);drag={id:e.pointerId,c,key,path:[key]};if(!eraser){drag.path.uid=randomId();ink.push(drag.path)}point(e)}
  c.onpointermove=point
  c.onlostpointercapture=()=>{if(drag?.c===c)drag=null;dirty=true}
 }
 bindPen(paper,'paper')
+function removeStudent(keep){
+ other=other.filter(path=>{
+ if(!path.uid||keep(path))return true
+ removed.add(path.uid);return false
+ })
+}
+if(host){
+ let mode=document.createElement('label')
+ mode.innerHTML='<input id="onlyBlue" type="checkbox"> Только ученика'
+ mode.style.cssText='font-size:14px;color:#184fb5;cursor:pointer'
+ mode.hidden=true
+ $('erase').after(mode)
+ let clear=document.createElement('button')
+ clear.id='wipeStudent';clear.textContent='Очистить ученика'
+ clear.onclick=()=>{
+ if(!other.some(a=>layers.has(a[0])))return
+ if(!confirm('Убрать все синие линии с видимых областей? Твои записи останутся.'))return
+ removeStudent(a=>!layers.has(a[0]));paint();dirty=true
+ }
+ $('wipe').after(clear)
+}
 $('undo').onclick=()=>{let idx=ink.findLastIndex(a=>layers.has(a[0]));if(idx>=0)ink.splice(idx,1);paint();dirty=true}
 $('wipe').onclick=()=>{if(ink.length&&confirm('Убрать свои пометки с видимых областей?')){ink=ink.filter(a=>!layers.has(a[0]));paint();dirty=true}}
 function tool(v){
  hand=v===2;eraser=v===1
+ if(host)$('onlyBlue').parentElement.hidden=!eraser
  for(let [i,id] of ['pen','erase','pan'].entries())$(id).className=i===v?'on':''
  paper.closest('.board').dataset.mode=v
 }
 $('pen').onclick=()=>tool(0);$('erase').onclick=()=>tool(1);$('pan').onclick=()=>tool(2)
 
 function closeRoom(){
+ removed=new Set()
  let r=room;room=null;if(r)r.clients.forEach(c=>c.end(true))
  peer='';last=seen=0;prev='';detach($('question'));sessions.clear();ink=[];other=[];resetHints();slide=null;paint();renderSlide();showHint()
  status('Урок завершён')
@@ -264,7 +293,7 @@ async function start(code){
 async function transmit(r,kind){
  if(!r.key||!r.clients.some(c=>c.connected))return
  let m={me,to:peer,seq:++seq,kind,rev,time:Date.now()}
- if(kind==='full')Object.assign(m,{ink,level,...(host?{task,slide,granted,decision}:{request})})
+ if(kind==='full')Object.assign(m,{ink,level,...(host?{task,slide,granted,decision,removed:[...removed]}:{request,ids:ink.map(a=>a.uid)})})
  let iv=crypto.getRandomValues(new Uint8Array(12)),body=enc.encode(JSON.stringify(m))
  if(body.length>230000){status('Доска заполнена · убери часть линий');return}
  let cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},r.key,body))
@@ -286,7 +315,18 @@ async function receive(r,buf){
  if(rev!==m.rev){dirty=true;return}
  syncHints(m)
  if(!host&&JSON.stringify(slide)!==JSON.stringify(m.slide)){slide=m.slide;renderSlide()}
- other=m.ink;paint()
+ if(host){
+ other=m.ink.filter((a,i)=>{a.uid=m.ids?.[i];return !removed.has(a.uid)})
+ }else{
+ other=m.ink
+ if(m.removed?.length){
+ const gone=new Set(m.removed),before=ink.length
+ ink=ink.filter(a=>!gone.has(a.uid))
+ if(drag&&gone.has(drag.path.uid))drag=null
+ if(ink.length!==before)dirty=true
+ }
+ }
+ paint()
 }
 let ping=0,full=0
 setInterval(()=>{
