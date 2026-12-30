@@ -372,6 +372,10 @@ async function transmit(r,kind){
  if(body.length>230000){status('Доска заполнена · убери часть линий');return}
  let cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},r.key,body))
  let packet=new Uint8Array(12+cipher.length);packet.set(iv);packet.set(cipher,12)
+ if(room===r&&kind==='end'){
+  await Promise.race([Promise.all(r.clients.filter(c=>c.connected).map(c=>new Promise(resolve=>c.publish(r.base+'t',packet,{qos:1},resolve)))),new Promise(resolve=>setTimeout(resolve,2500))])
+  return
+ }
  if(room===r)for(let c of r.clients)if(c.connected)c.publish(r.base+(host?'t':'s'),packet)
 }
 async function receive(r,buf){
@@ -404,7 +408,7 @@ async function receive(r,buf){
 }
 let ping=0,full=0
 setInterval(()=>{
- let r=room;if(!r)return
+ let r=room;if(!r||r.ending)return
  let now=Date.now(),online=r.clients.some(c=>c.connected)
  if(seen&&now-seen>12000){peer='';seen=last=0;dirty=true}
  status(!online?'Нет связи · повторяем…':peer?(host?'Ученик на связи':'Преподаватель на связи'):(host?'Ждём ученика':'Ждём преподавателя'),online&&!!peer)
@@ -581,7 +585,10 @@ $('invite').onclick=async()=>{
 }
 $('finish').onclick=async()=>{
  if(!confirm('Закончить урок и убрать рисунки?'))return
- await transmit(room,'end');closeRoom();emptyBoard();buttons();boxOwn.querySelector('textarea').value='';sessions.clear();ink=[];other=[];slide=null;drag=null;removed=new Set();resetHints();renderSlide();paint();$('url').value='';$('url').hidden=$('finish').hidden=true;$('invite').textContent='Создать ссылку ученику';$('note').textContent='Для следующего занятия создай новую ссылку'
+ if(!room||room.ending)return
+ room.ending=true;$('finish').disabled=true
+ try{await transmit(room,'end')}finally{closeRoom();$('finish').disabled=false}
+ emptyBoard();buttons();boxOwn.querySelector('textarea').value='';drag=null;$('url').value='';$('url').hidden=$('finish').hidden=true;$('invite').textContent='Создать ссылку ученику';$('note').textContent='Для следующего занятия создай новую ссылку'
 }
 emptyBoard();show(10)
 function extraArt(r,z){
