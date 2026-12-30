@@ -219,7 +219,9 @@ q('#check').onsubmit=e=>{
 q('#hint').onclick=()=>{if(state.count<2){state.count++;state.open=true}else state.open=!state.open;refresh()}
 q('#close').onclick=()=>{state.open=false;refresh()}
 q('#retry').onclick=()=>{delete states[100*k+j];restore()}
-if(typeof location!=='undefined'&&location.hash==='#info')sub.selectedIndex=1;go(sub.selectedIndex?4:10)</script><dialog id="rounds" aria-label="Игры и оценка"><button id="endRound">Закрыть ×</button>
+const deepLink=typeof location==='undefined'?null:/^([01])-(\d{1,2})$/.exec(new URLSearchParams(location.search).get('task')||'')
+if(deepLink&&d[+deepLink[1]][+deepLink[2]]){sub.selectedIndex=+deepLink[1];go(+deepLink[2])}
+else{if(typeof location!=='undefined'&&location.hash==='#info')sub.selectedIndex=1;go(sub.selectedIndex?4:10)}</script><dialog id="rounds" aria-label="Игры и оценка"><button id="endRound">Закрыть ×</button>
 <strong>После решения · брось кубик</strong>
 <button id="throwDie">Бросить кубик</button><div id="rolled" role="status">Объясни решение по выпавшему правилу</div>
 <strong>Перед финишем · выбери награду</strong>

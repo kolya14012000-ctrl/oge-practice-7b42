@@ -352,7 +352,7 @@ setInterval(()=>{
 },110)
 function studentStart(){
  document.body.className='student';$('hint').hidden=true
- let code=location.hash.slice(1)
+ let code=location.hash.slice(1);if(/^[A-Za-z0-9_-]{43}$/.test(code))code=code.replaceAll('-','+').replaceAll('_','/')+'='
  if(!/^[A-Za-z0-9+/]{43}=$/.test(code)){status('Нужна ссылка от преподавателя');return}
  $('question').textContent='Задание появится после подключения.';start(code)
 }
